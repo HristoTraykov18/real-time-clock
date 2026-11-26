@@ -4,12 +4,12 @@ Support classes for the Real Time Clock setup launcher.
 
 import configparser
 import gzip
-import importlib
+import importlib.metadata
+import importlib.util
 import json
 import os
 import re
 import shutil
-import site
 import subprocess
 import sys
 import tkinter as tk
@@ -18,7 +18,10 @@ import tkinter as tk
 PROJECT_FILE = "platformio.ini"  # PlatformIO configuration, read at the repository root
 SECRETS_FILE = "rtc_secrets.ini"  # Local credentials, ignored by git
 SECRETS_EXAMPLE_FILE = "rtc_secrets.example.ini"  # Committed template of SECRETS_FILE
-MINIFIER_PACKAGES = ["rjsmin", "rcssmin"]  # Webpage minifiers, installed with pip on first use
+ROOT = os.path.dirname(os.path.abspath(__file__))  # Repository root
+VENV_DIR = os.path.join(ROOT, ".venv")  # Every Python package the launcher and the tests use is installed here
+REQUIREMENTS_FILE = os.path.join(ROOT, "requirements.txt")  # Packages of the launcher (the tests add tests/requirements.txt)
+MINIFIER_PACKAGES = ["rjsmin", "rcssmin"]  # Webpage minifiers, from REQUIREMENTS_FILE
 TASK_RUNNER = os.path.abspath(__file__)  # Run as a script inside the build terminal, see run_terminal_task()
 BUILD_CONFIG_FILE = "rtc_build.ini"  # Environment of the current build, loaded by platformio.ini (extra_configs)
 UPDATE_FOLDER = "update"  # Production builds copy their image here: <clock ID>.bin and FS.bin
@@ -69,39 +72,141 @@ def copy_files(pairs):
 
 def import_minifiers():
     """
-    Import rjsmin and rcssmin, installing them with pip into the interpreter that runs the
-    launcher when they are missing. Returns (rjsmin, rcssmin, installed_now).
-    Raises RuntimeError when pip fails, so a file system build never ships unminified files
+    Import rjsmin and rcssmin from the .venv. Raises RuntimeError when they are missing (the .venv setup
+    was declined when the launcher started), so a file system build never ships unminified files
     """
     try:
         import rcssmin
         import rjsmin
-
-        return rjsmin, rcssmin, False
     except ImportError:
-        pass
+        raise RuntimeError(" and ".join(MINIFIER_PACKAGES) + " are missing: start rtc_setup again and allow "
+                           "the .venv setup") from None
 
-    result = subprocess.run([sys.executable, "-m", "pip", "install", *MINIFIER_PACKAGES],
-                            capture_output=True, text=True,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return rjsmin, rcssmin
+
+
+def console_python():
+    """
+    The interpreter that runs console work. A .pyw runs under pythonw, which has no console and
+    would swallow the output, so its python.exe sibling is used instead
+    """
+    interpreter = sys.executable
+
+    if os.name == "nt" and os.path.basename(interpreter).lower() == "pythonw.exe":
+        interpreter = os.path.join(os.path.dirname(interpreter), "python.exe")
+
+    return interpreter
+
+
+def find_platformio():
+    """
+    Locate PlatformIO Core (the installation of the PlatformIO IDE in VS Code, or one on PATH) and return
+    the command prefix that launches it. Returns None when Core cannot be found
+    """
+    for executable_name in ("platformio", "pio"):
+        found = shutil.which(executable_name)
+
+        if found:
+            return [found]
+
+    # Virtual environment created by the PlatformIO IDE installer
+    core_dir = os.environ.get("PLATFORMIO_CORE_DIR") or \
+        os.path.join(os.path.expanduser("~"), ".platformio")
+    penv_path = os.path.join(core_dir, "penv",
+                             "Scripts" if os.name == "nt" else "bin",
+                             "platformio.exe" if os.name == "nt" else "platformio")
+
+    if os.path.isfile(penv_path):
+        return [penv_path]
+
+    # Installed with pip into the interpreter running this script
+    if importlib.util.find_spec("platformio") is not None:
+        return [console_python(), "-m", "platformio"]
+
+    return None
+
+
+# ----------------------------------------------------------------------
+# .venv: every Python package is installed there, never system-wide
+# ----------------------------------------------------------------------
+def venv_python(gui=False):
+    """ The .venv interpreter; gui=True gives pythonw on Windows (no console window) """
+    if os.name == "nt":
+        return os.path.join(VENV_DIR, "Scripts", "pythonw.exe" if gui else "python.exe")
+
+    return os.path.join(VENV_DIR, "bin", "python")
+
+
+def running_in_venv():
+    """ True when this interpreter is the .venv's """
+    return os.path.normcase(os.path.realpath(sys.prefix)) == os.path.normcase(os.path.realpath(VENV_DIR))
+
+
+def read_requirements(path):
+    """ Requirement lines of a requirements file, following "-r other.txt" lines """
+    requirements = []
+
+    with open(path, "r", encoding="utf8") as requirements_file:
+        for line in requirements_file:
+            line = line.split("#", 1)[0].strip()
+
+            if line.startswith("-r"):
+                requirements += read_requirements(os.path.join(os.path.dirname(path), line[2:].strip()))
+            elif line:
+                requirements.append(line)
+
+    return requirements
+
+
+def requirement_name(requirement):
+    """ Distribution name of a requirement line ("pytest>=8" -> "pytest") """
+    return re.split(r"[\s<>=!~;\[]", requirement, maxsplit=1)[0]
+
+
+def missing_requirements(requirement_files):
+    """
+    Requirements not installed in the .venv. Checked in this process when it runs in the .venv, otherwise
+    with the .venv interpreter; everything is missing while the .venv does not exist
+    """
+    requirements = [line for path in requirement_files for line in read_requirements(path)]
+
+    if running_in_venv():
+        installed = {distribution.metadata["Name"].lower().replace("_", "-") for distribution in importlib.metadata.distributions()}
+    elif os.path.isfile(venv_python()):
+        listing = subprocess.run([venv_python(), "-c", "import importlib.metadata as m; "
+                                  "print('\\n'.join(d.metadata['Name'] for d in m.distributions()))"],
+                                 capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        installed = {name.strip().lower().replace("_", "-") for name in listing.stdout.splitlines() if name.strip()}
+    else:
+        installed = set()
+
+    return [line for line in requirements if requirement_name(line).lower().replace("_", "-") not in installed]
+
+
+def install_requirements(requirement_files):
+    """
+    Create the .venv when it is missing and install the requirements into it. Raises RuntimeError with the
+    last lines of pip's output on failure
+    """
+    hidden = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+
+    if not os.path.isfile(venv_python()):
+        base = console_python() if not running_in_venv() else sys.executable
+        result = subprocess.run([base, "-m", "venv", VENV_DIR], capture_output=True, text=True, **hidden)
+
+        if result.returncode != 0:
+            raise RuntimeError("Creating .venv failed\n" + (result.stderr or result.stdout).strip())
+
+    arguments = [venv_python(), "-m", "pip", "install", "--disable-pip-version-check"]
+
+    for path in requirement_files:
+        arguments += ["-r", path]
+
+    result = subprocess.run(arguments, capture_output=True, text=True, **hidden)
 
     if result.returncode != 0:
         details = (result.stderr or result.stdout).strip().splitlines()[-3:]
-        raise RuntimeError("pip install " + " ".join(MINIFIER_PACKAGES) + " failed\n" + "\n".join(details))
-
-    # pip falls back to a per-user install when site-packages is not writable. That folder is on
-    # sys.path only if it existed when Python started, so add it before importing again
-    user_site = site.getusersitepackages()
-
-    if os.path.isdir(user_site) and user_site not in sys.path:
-        site.addsitedir(user_site)
-
-    importlib.invalidate_caches()
-
-    import rcssmin
-    import rjsmin
-
-    return rjsmin, rcssmin, True
+        raise RuntimeError("pip install failed\n" + "\n".join(details))
 
 
 def run_step(step):
@@ -393,14 +498,11 @@ class CompileFolder:
 
     def minify_webpage_files(self):
         """
-        Minify the javascript and css files inside the compile folder with rjsmin and rcssmin,
-        installing the two packages first when they are missing, and index.html to one line.
+        Minify the javascript and css files inside the compile folder with rjsmin and rcssmin (from the .venv)
+        and index.html to one line.
         Then write a gzip copy (<name>.gz) of each page file next to it
         """
-        rjsmin, rcssmin, installed_now = import_minifiers()
-
-        if installed_now:
-            self.report.append("Installed " + " and ".join(MINIFIER_PACKAGES))
+        rjsmin, rcssmin = import_minifiers()
 
         minifiers = {".js": rjsmin.jsmin, ".css": rcssmin.cssmin}
         data_path = self.compiled(self.DATA_DIR)

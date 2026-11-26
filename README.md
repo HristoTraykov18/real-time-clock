@@ -24,7 +24,7 @@ Pin assignments are in `include/esp8266/EspPlatform.h` and `include/esp32/EspPla
 
 ## Building and uploading
 
-Requires [PlatformIO Core](https://platformio.org/install/cli) (or the PlatformIO IDE) and Python 3 with Tkinter and pip. The first file system build installs the web page minifiers `rjsmin` and `rcssmin` with pip; if that install fails, the build stops with pip's error.
+Requires [PlatformIO Core](https://platformio.org/install/cli) (or the PlatformIO IDE) and Python 3 with Tkinter. On its first start the launcher offers to install its Python packages (`requirements.txt`: the web page minifiers `rjsmin` and `rcssmin`) into the repository's `.venv` folder, never system-wide. Tests: see `tests/README.md`.
 
 The easiest way is the setup launcher, started from the project root:
 

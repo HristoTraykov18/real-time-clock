@@ -4,7 +4,8 @@ rtc_secrets.ini
 docs/instructions/EN.txt
 rtc_build*.ini
 update/
-venv
+.venv
 .pio
 .vscode
 __pycache__
+.test-output

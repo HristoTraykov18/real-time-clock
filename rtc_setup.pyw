@@ -8,7 +8,6 @@ The preparation itself and the message block live in rtc_setup_utils.
 Run from the project root:  pythonw rtc_setup.pyw
 """
 
-import importlib.util
 import json
 import os
 import re
@@ -19,62 +18,29 @@ import tempfile
 import tkinter as tk
 from tkinter import ttk
 
-from rtc_setup_utils import (ACCENT_RED, AUDIO_VERSIONS, MODULES, PLATFORMS, PROJECT_FILE, TASK_RUNNER,
-                             TEXT_COLOR, UPDATE_FOLDER, WINDOW_BACKGROUND, CompileFolder, StatusArea,
-                             ToggleSwitch)
+from tkinter import messagebox
+
+from rtc_setup_utils import (ACCENT_RED, AUDIO_VERSIONS, MODULES, PLATFORMS, PROJECT_FILE, REQUIREMENTS_FILE, ROOT,
+                             TASK_RUNNER, TEXT_COLOR, UPDATE_FOLDER, WINDOW_BACKGROUND, CompileFolder, StatusArea,
+                             ToggleSwitch, console_python, find_platformio, install_requirements,
+                             missing_requirements, running_in_venv, venv_python)
 
 
 CREATE_NEW_CONSOLE = 0x00000010  # Opens the spawned command in its own console window on Windows
 
 
-def console_python():
-    """
-    The interpreter that runs console work. A .pyw runs under pythonw, which has no console and
-    would swallow the output, so its python.exe sibling is used instead
-    """
-    interpreter = sys.executable
-
-    if os.name == "nt" and os.path.basename(interpreter).lower() == "pythonw.exe":
-        interpreter = os.path.join(os.path.dirname(interpreter), "python.exe")
-
-    return interpreter
-
-
-def find_platformio():
-    """
-    Locate PlatformIO Core and return the command prefix that launches it.
-    Returns None when Core cannot be found.
-    """
-    for executable_name in ("platformio", "pio"):
-        found = shutil.which(executable_name)
-
-        if found:
-            return [found]
-
-    # Virtual environment created by the PlatformIO IDE installer
-    core_dir = os.environ.get("PLATFORMIO_CORE_DIR") or \
-        os.path.join(os.path.expanduser("~"), ".platformio")
-    penv_path = os.path.join(core_dir, "penv",
-                             "Scripts" if os.name == "nt" else "bin",
-                             "platformio.exe" if os.name == "nt" else "platformio")
-
-    if os.path.isfile(penv_path):
-        return [penv_path]
-
-    # Installed with pip into the interpreter running this script
-    if importlib.util.find_spec("platformio") is not None:
-        return [console_python(), "-m", "platformio"]
-
-    return None
-
-
 def read_environments():
-    """ Read the PlatformIO environment names, so the dropdown never drifts from the ini """
+    """
+    Read the PlatformIO environment names, so the dropdown never drifts from the ini. The test environments
+    (native, and hwtest_* of tests/pio) are not builds of the clock and are left out
+    """
     try:
         with open(PROJECT_FILE, "r", encoding="utf8") as current_file:
-            return re.findall(r"^\[env:(.+?)\]", current_file.read(), re.MULTILINE)
+            names = re.findall(r"^\[env:(.+?)\]", current_file.read(), re.MULTILINE)
     except OSError:
         return []
+
+    return [name for name in names if name != "native" and not name.startswith("hwtest_")]
 
 
 def spawn_terminal(title, steps):
@@ -554,5 +520,42 @@ class SetupApp:
         self.root.mainloop()
 
 
+def start_in_venv():
+    """
+    Make sure the launcher runs from the .venv with every package of REQUIREMENTS_FILE installed. Asks before
+    creating the .venv or installing into it. Returns True when this process should go on; False after the
+    launcher was started again from the .venv
+    """
+    missing = missing_requirements([REQUIREMENTS_FILE])
+
+    if missing:
+        prompt = tk.Tk()
+        prompt.withdraw()
+        allowed = messagebox.askyesno("rtc_setup", "Install these Python packages into .venv (not system-wide)?\n\n"
+                                      + "\n".join(missing) + "\n\nWithout them file system builds fail.", parent=prompt)
+
+        if allowed:
+            try:
+                install_requirements([REQUIREMENTS_FILE])
+            except RuntimeError as error:
+                messagebox.showerror("rtc_setup", str(error), parent=prompt)
+                allowed = False
+
+        prompt.destroy()
+
+        if not allowed and not running_in_venv():
+            return True
+
+    if running_in_venv() or not os.path.isfile(venv_python(gui=True)):
+        return True
+
+    subprocess.Popen([venv_python(gui=True), os.path.join(ROOT, "rtc_setup.pyw"), *sys.argv[1:]], cwd=ROOT)
+
+    return False
+
+
 if __name__ == "__main__":
-    SetupApp().start()
+    os.chdir(ROOT)
+
+    if start_in_venv():
+        SetupApp().start()

@@ -1,0 +1,6 @@
+# Python packages of the tests, installed into .venv by the test runners (never system-wide)
+-r ../requirements.txt
+pytest==9.2.0
+playwright==1.56.0
+pyserial==3.5
+esptool==5.6.0
