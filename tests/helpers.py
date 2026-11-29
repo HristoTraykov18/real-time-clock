@@ -10,7 +10,7 @@ import textwrap
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TESTS_DIR)
-OUTPUT_DIR = os.path.join(ROOT, ".test-output")  # Screenshots and logs of the last run (ignored by git)
+OUTPUT_DIR = os.path.join(ROOT, ".test-output")  # Failure screenshots and browser errors
 BROWSER_CHOICES = ("chromium", "firefox", "webkit", "all")
 
 # Folders never copied with the repository: build output, packages, and the user's own build and update files

@@ -92,7 +92,7 @@ def test_no_cookie_no_cache(browser, mock_clock, page_files):
 
 # ---- Networks list ----
 
-def test_networks_list_cache_and_update_time(browser, mock_clock, page_files, output_dir):
+def test_networks_list_cache_and_update_time(browser, mock_clock, page_files):
     mock_clock.set_state(boot="bbbb0001", networks="Home|-50\nOffice|-70\n", no_gz=False, bad_gz=False)
     context = browser.new_context(viewport={"width": 390, "height": 844})
     page = context.new_page()
@@ -117,7 +117,6 @@ def test_networks_list_cache_and_update_time(browser, mock_clock, page_files, ou
     close_popups(page)
     page.evaluate("() => document.getElementById('js-network-list-updated').click()")
     assert top_row == {"pe": "none", "row": False} and page.locator("#js-network-popup-container.show-popup").count() == 0
-    page.screenshot(path=f"{output_dir}/saved_network_list_{page.context.browser.browser_type.name}.png")
 
     # Hidden network on and off: the saved list is used again, no scan
     scans = mock_clock.state()["scans"]

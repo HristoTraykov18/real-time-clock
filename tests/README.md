@@ -35,7 +35,7 @@ Every Python package goes into the repository's `.venv` (never system-wide), the
 | web | `tests/web` | The web page of an ESP32 build with Brightness and Temperature, built by `rtc_setup`'s own code, served by `mock_server.py` (a fake clock: page files with Range, gzip copies, `rtcId` cookie, `/settings`, `/info`, `/networks`, and faults on request). `test_loader.py`: 16 damaged-transfer scenarios (cuts, drops, ignored Range, wrong 206 start, stalls, slow link), page byte-exact; gzip transport and fallbacks. `test_cache.py`: page files cached per clock boot (30 days), networks list (1 day, "Последно обновяване:" row). `test_page.py`: two tabs without the audio module, confirmed checkboxes (a box changes only after the clock answers), info panel version |
 | build | `tests/build` | Every platform and module combination (GPS included, audio left out) built through `rtc_setup`'s `CompileFolder` (runs only with `--builds` or `--only build`). Not written yet |
 
-Screenshots of the browser tests go to `.test-output/` (ignored by git).
+When a browser test fails, `save_on_failure` (`tests/web/conftest.py`) saves a screenshot of each page the test still had open and the browser errors it collected (uncaught script errors, console errors and warnings) in `.test-output/web-failures/` (ignored by git), named after the test. The folder is emptied at the start of every run, so it holds only the failures of the last run; passing tests save nothing.
 
 Diagrams of how the runner, the stages and the files connect are in `diagrams/`: `test_runner_overview.png` (runner and stages), `native_test_workflow.png`, `setup_test_workflow.png` and `web_test_workflow.png` (one per stage).
 

@@ -103,7 +103,11 @@ def main():
     for stage, passed, seconds in results:
         print(f"{'PASS' if passed else 'FAIL'}  {stage:<7} {seconds:6.1f} s")
 
-    print("Screenshots and logs: " + os.path.join(_env.ROOT, ".test-output"))
+    failures = os.path.join(_env.ROOT, ".test-output", "web-failures")
+
+    if "web" in arguments.stages and os.path.isdir(failures) and os.listdir(failures):
+        print("Screenshots and browser errors of the failed browser tests: " + failures)
+
     return 0 if all(passed for _, passed, _ in results) else 1
 
 

@@ -5,6 +5,8 @@ browser engines (every browser test runs once per engine chosen with --browser).
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -77,6 +79,64 @@ def mock_clock(filesystem):
     yield MockClock(f"http://127.0.0.1:{first_line[1]}/")
     process.terminate()
     process.wait(timeout=5)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """ Remembers on the test item whether the test itself failed (read by save_on_failure) """
+    outcome = yield
+    report = outcome.get_result()
+
+    if report.when == "call":
+        item.test_failed = report.failed
+
+
+@pytest.fixture(scope="session")
+def failure_dir(output_dir):
+    """ .test-output/web-failures, emptied at the start of every run: it holds only the failures of the last run """
+    path = os.path.join(output_dir, "web-failures")
+    shutil.rmtree(path, ignore_errors=True)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def save_on_failure(request, failure_dir, monkeypatch):
+    """
+    For every browser test: records the browser errors of the pages it opens (uncaught script errors, console errors
+    and warnings, failed requests). When the test fails, saves a screenshot of each page still open and those errors
+    """
+    if "browser" not in request.fixturenames:
+        yield
+        return
+
+    browser = request.getfixturevalue("browser")
+    original_new_context = browser.new_context
+    contexts, errors = [], []
+
+    def new_context(**options):
+        context = original_new_context(**options)
+        context.on("weberror", lambda web_error: errors.append(f"Uncaught error: {web_error.error}"))
+        context.on("console", lambda message: errors.append(f"Console {message.type}: {message.text}")
+                   if message.type in ("error", "warning") else None)
+        contexts.append(context)
+        return context
+
+    monkeypatch.setattr(browser, "new_context", new_context)
+    yield
+
+    if getattr(request.node, "test_failed", False):
+        os.makedirs(failure_dir, exist_ok=True)
+        name = re.sub(r"[^\w.-]+", "_", request.node.name).strip("_")  # test_x[chromium] -> test_x_chromium
+        pages = [page for context in contexts for page in context.pages]  # A failed test did not close its context
+
+        for number, page in enumerate(pages, 1):
+            page.screenshot(path=os.path.join(failure_dir, f"{name}_{number}.png"), full_page=True)
+
+        with open(os.path.join(failure_dir, f"{name}_errors.txt"), "w", encoding="utf8") as file:
+            file.write("\n".join(errors) if errors else "No browser errors.")
+
+    for context in contexts:
+        context.close()  # No effect on a context the test already closed
 
 
 @pytest.fixture(scope="session")

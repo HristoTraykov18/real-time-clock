@@ -8,7 +8,7 @@ from clockpage import close_popups, collect_errors, describe, load
 
 # ---- Tabs ----
 
-def test_tabs_without_audio(browser, mock_clock, page_files, output_dir):
+def test_tabs_without_audio(browser, mock_clock, page_files):
     mock_clock.set_state(boot="ffff0001", networks="Home|-50\n", no_gz=False, bad_gz=False)
     context = browser.new_context(viewport={"width": 390, "height": 844})
     page = context.new_page()
@@ -24,7 +24,6 @@ def test_tabs_without_audio(browser, mock_clock, page_files, output_dir):
     page.wait_for_timeout(700)
     timer_active = page.locator("#js-timer-settings").evaluate("e => e.classList.contains('active-content')")
     radius = page.locator("#js-rtc-menu-button").evaluate("e => getComputedStyle(e).borderBottomRightRadius")
-    page.screenshot(path=f"{output_dir}/timer_tab_{page.context.browser.browser_type.name}.png")
 
     page.click("#js-rtc-menu-button")
     page.wait_for_timeout(700)
@@ -101,7 +100,7 @@ def _open_info_panel(page):
     page.wait_for_timeout(300)
 
 
-def test_info_panel_version_row(browser, mock_clock, page_files, output_dir):
+def test_info_panel_version_row(browser, mock_clock, page_files):
     mock_clock.set_state(boot="eeee0001", info_version="4.2.1", no_gz=False, bad_gz=False)
     context = browser.new_context(viewport={"width": 390, "height": 844})
     page = context.new_page()
@@ -114,7 +113,6 @@ def test_info_panel_version_row(browser, mock_clock, page_files, output_dir):
                visible: version.offsetParent !== null };
     }""")
     assert r == {"text": "Версия: 4.2.1", "belowTime": True, "visible": True}, describe(r)
-    page.screenshot(path=f"{output_dir}/info_panel_version_{page.context.browser.browser_type.name}.png")
     context.close()
 
 
