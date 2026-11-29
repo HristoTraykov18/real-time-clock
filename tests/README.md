@@ -37,11 +37,31 @@ Every Python package goes into the repository's `.venv` (never system-wide), the
 
 When a browser test fails, `save_on_failure` (`tests/web/conftest.py`) saves a screenshot of each page the test still had open and the browser errors it collected (uncaught script errors, console errors and warnings) in `.test-output/web-failures/` (ignored by git), named after the test. The folder is emptied at the start of every run, so it holds only the failures of the last run; passing tests save nothing.
 
-Diagrams of how the runner, the stages and the files connect are in `diagrams/`: `test_runner_overview.png` (runner and stages), `native_test_workflow.png`, `setup_test_workflow.png` and `web_test_workflow.png` (one per stage).
+Diagrams of how the runners, the stages and the files connect are in `diagrams/`: `test_runner_overview.png` (runner and stages), `native_test_workflow.png`, `setup_test_workflow.png` and `web_test_workflow.png` (one per stage), `board_test_workflow.png` (board tests).
 
 The loader's "trickle" scenarios allow a resumed request to start at most 1 KB before the bytes sent. Under heavy CPU load the browser can drop more and those two scenarios fail; run them on an idle PC.
+
+## Board tests (`tests/pio`)
+
+Tests that run on a connected ESP32 or ESP8266, with the real firmware code and libraries (Unity on the chip):
+
+```
+python tests/run_pio_tests.py                     # the connected board (one at a time)
+python tests/run_pio_tests.py --platform esp8266  # only accept an ESP8266
+python tests/run_pio_tests.py --port COM5         # skip the search
+```
+
+The runner checks the `.venv` like `run_tests.py`, finds the board by asking each serial port with esptool which chip answers (the boards' USB chips look the same), then runs `pio test -e hwtest_esp32` or `hwtest_esp8266` with `PLATFORMIO_TEST_DIR=tests/pio` (platformio.ini names only one test folder, `tests/native`). PlatformIO builds the tests with the firmware sources except `main.cpp` (each test has its own `setup()`), uploads them and reads the Unity results from the serial port. The board keeps the test firmware afterwards.
+
+Needs: the board on USB with its DS3231 RTC connected (the time tests fail with "RTC (DS3231) not found" otherwise), PlatformIO, and the board's USB-serial driver.
+
+| Folder | What it checks |
+|---|---|
+| `test_logic` | Daylight saving: the last Sunday of March and October for several years, the period boundaries (March from 3:00 standard time on the last Sunday, October until 2:00), `daylightSavingChange()` on the RTC. Time updates: `applyTimeUpdate()` with timezone offsets (UTC+2, UTC-5) and daylight saving on and off, read back from the RTC. The timer countdown. The settings file: every value read at start (`getInitialClockSettings()`), invalid or missing values, `editSettingsFile()` changing exactly one value, the `edit*` functions, `lightLevelIndex()` |
+
+The tests set the RTC to their own dates and write their own settings file; at the end they put back the RTC time (plus the seconds the run took) and the original settings file. A board that resets in the middle of the run keeps the test values: set the time through the web UI and upload the file system again.
 
 ## Not covered here
 
 - Audio and GPS modules (no tests yet).
-- The clock hardware: the end-to-end tests (`tests/e2e`) and the on-board PlatformIO tests (`tests/pio`) will be run by hand. Not written yet.
+- The end-to-end tests (`tests/e2e`) and the hardware checks in `tests/pio` (RTC, display, sensors, flash, Wi-Fi). Not written yet.
