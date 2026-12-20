@@ -33,7 +33,7 @@ void autoSetBrightness() {
     else
       attempt++;
 
-    if (attempt == BRIGHTNESS_CHANGE_ATTEMPTS) {
+    if (attempt >= BRIGHTNESS_CHANGE_ATTEMPTS) {
       display_brightness = (uint8_t)LIGHT_LEVELS[target_index][1];
       attempt = 0;
     }
