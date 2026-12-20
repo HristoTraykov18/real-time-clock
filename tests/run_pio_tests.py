@@ -5,7 +5,6 @@ test firmware afterwards.
 """
 
 import argparse
-import os
 import subprocess
 import sys
 
@@ -65,10 +64,8 @@ def main():
     port, platform = find_board(arguments.port, arguments.platform)
     print(f"Board: {platform.upper()} on {port}", flush=True)
 
-    # Only one test folder per project in platformio.ini (tests/native); this run uses tests/pio instead
-    environment = {**os.environ, "PLATFORMIO_TEST_DIR": os.path.join(_env.TESTS_DIR, "pio")}
     command = platformio + ["test", "-e", ENVIRONMENTS[platform], "--upload-port", port, "--test-port", port]
-    return subprocess.run(command, cwd=_env.ROOT, env=environment).returncode
+    return subprocess.run(command, cwd=_env.ROOT).returncode
 
 
 if __name__ == "__main__":

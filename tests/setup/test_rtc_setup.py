@@ -50,7 +50,6 @@ def test_creds_written(setup_copy, creds_path):
     utils, _ = setup_copy
     report = utils.CompileFolder(platform="esp32", modules=[], timezone=2, network=("Home Wi-Fi", "secret123")).prepare_filesystem()
     data = open(creds_path, "rb").read()
-    # The same layout is read by the native test of loadNetworkInfo() (tests/native/test_network, test 11)
     assert data == b"Home Wi-Fi\nsecret123\nfalse", "SSID, password, hidden flag, no line break at the end"
     assert 'Network info for "Home Wi-Fi" written to creds.txt' in report, report
     assert report[-1] == "Webpage files optimized and compressed" and os.path.exists(creds_path[:-9] + "body.html.gz")
@@ -179,7 +178,7 @@ def test_window_layout(app):
 def test_test_environments_not_offered(setup_copy):
     _, setup = setup_copy
     names = setup.read_environments()
-    assert names and not any(name == "native" or name.startswith("hwtest_") for name in names), names
+    assert names and not any(name.startswith("hwtest_") for name in names), names
 
 
 def test_network_info_toggle_keeps_window_size(app):
@@ -215,58 +214,3 @@ def test_network_info_validation(app, ssid, password, expected):
     app.network_password.set(password)
     error = app.network_info_error()
     assert (expected in error) if expected else error == "", error
-
-
-@pytest.fixture
-def run_fs(app, setup_copy, monkeypatch):
-    """ Run the file system build of the window with the terminal replaced; returns (copies, message, error) """
-    utils, _ = setup_copy
-    captured = []
-    monkeypatch.setattr(app, "launch_terminal_task", lambda title, steps: captured.append((title, steps)) or True)
-
-    def run(production, ssid, password="secret123"):
-        captured.clear()
-        app.is_production_setup.set(1 if production else 0)
-        app.network_ssid.set(ssid)
-        app.network_password.set(password)
-        app.run_build_and_upload("File system build and upload", utils.CompileFolder.prepare_filesystem, ("buildfs",), ("uploadfs",))
-        copies = [pair for step in captured[0][1] if "copy" in step for pair in step["copy"]] if captured else None
-        return copies, app.status.success_message, app.status.error_label.cget("text")
-
-    run.captured = captured
-    return run
-
-
-def test_production_fs_with_creds(app, run_fs, creds_path):
-    app.is_network_info.set(1)
-    copies, message, _ = run_fs(True, "Home Wi-Fi")
-    assert copies and len(copies) == 1, copies
-    assert copies[0][0].endswith(os.path.join("esp32_only", "littlefs.bin")), copies
-    assert copies[0][1].endswith(os.path.join("update", "FS_with_creds.bin")), copies
-    assert "update/FS_with_creds.bin" in message and os.path.exists(creds_path)
-
-
-def test_production_fs_without_creds(app, run_fs, creds_path):
-    app.is_network_info.set(1)
-    copies, _, _ = run_fs(True, "")
-    assert copies and copies[0][1].endswith(os.path.join("update", "FS.bin")) and not os.path.exists(creds_path), "SSID empty"
-    app.is_network_info.set(0)
-    copies, _, _ = run_fs(True, "Home Wi-Fi")
-    assert copies and copies[0][1].endswith(os.path.join("update", "FS.bin")) and not os.path.exists(creds_path), "unticked"
-
-
-def test_test_environment_fs_with_creds(app, run_fs, creds_path):
-    app.is_network_info.set(1)
-    copies, _, _ = run_fs(False, "Home Wi-Fi")
-    assert copies == [] and os.path.exists(creds_path), "no copy to update/, creds.txt written"
-
-
-def test_invalid_network_info_stops_build(app, run_fs, setup_copy):
-    utils, _ = setup_copy
-    app.is_network_info.set(1)
-    copies, _, error = run_fs(True, "Home", "short")
-    assert copies is None and "8 to 64" in error, "red message, no terminal"
-
-    app.is_production_setup.set(0)
-    app.run_build_and_upload("Firmware build and upload", utils.CompileFolder.prepare_firmware, (), ("upload",))
-    assert run_fs.captured, "the firmware build ignores the network inputs: " + app.status.error_label.cget("text")

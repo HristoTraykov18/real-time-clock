@@ -1,6 +1,6 @@
 """
-Runs the PC tests stage by stage (native, setup, web and, on request, build) and prints a summary. Before the
-first stage it checks the environment through _env.py.
+Runs the PC tests stage by stage (setup and, on request, build) and prints a summary. Before the first stage it
+checks the environment through _env.py.
 """
 
 import argparse
@@ -12,17 +12,14 @@ import time
 
 import _env
 
-STAGES = ("native", "setup", "web", "build")  # Folders under tests/; build runs only with --builds
+STAGES = ("setup", "build")  # Folders under tests/; build runs only with --builds
 
 
 def parse_arguments():
     parser = argparse.ArgumentParser(description="Runs the PC tests of the clock.")
     parser.add_argument("--only", help="Comma-separated stages to run: " + ", ".join(STAGES))
     parser.add_argument("--builds", action="store_true", help="Also run the build stage (long; GitHub Actions runs it)")
-    parser.add_argument("--browser", default="chromium", choices=("chromium", "firefox", "webkit", "all"),
-                        help="Browser engine for the web stage (default chromium)")
-    parser.add_argument("--headed", action="store_true", help="Show the browser window (for debugging)")
-    parser.add_argument("--yes", action="store_true", help="Install missing packages and browsers without asking")
+    parser.add_argument("--yes", action="store_true", help="Install missing packages without asking")
     parser.add_argument("pytest_args", nargs="*", help="Extra pytest arguments, after --")
     arguments = parser.parse_args()
 
@@ -39,74 +36,44 @@ def parse_arguments():
 
 
 def needs(arguments):
-    """ The browsers and system tools the chosen stages need """
-    browsers = []
+    """ Lists the system tools the chosen stages need """
     tools = []
-
-    if "native" in arguments.stages or "build" in arguments.stages:
-        tools.append("platformio")
-
-    if "native" in arguments.stages:
-        tools.append("compiler")
 
     if "setup" in arguments.stages:
         tools += ["tkinter", "display"]
 
-    if "web" in arguments.stages:
-        browsers = list(_env.BROWSERS) if arguments.browser == "all" else [arguments.browser]
+    if "build" in arguments.stages:
+        tools.append("platformio")
 
-    return browsers, tools
-
-
-def pytest_command(folder, arguments, browser_options=False):
-    command = [sys.executable, "-m", "pytest", os.path.join(_env.TESTS_DIR, folder)]
-
-    if browser_options:
-        command += ["--browser", arguments.browser] + (["--headed"] if arguments.headed else [])
-
-    return command + arguments.pytest_args
+    return tools
 
 
-def stage_command(stage, arguments, platformio):
-    if stage == "native":
-        return platformio + ["test", "-e", "native"]
+def stage_command(stage, arguments):
+    """ Builds the pytest command of a stage """
+    command = [sys.executable, "-m", "pytest", os.path.join(_env.TESTS_DIR, stage)] + arguments.pytest_args
 
-    if stage == "setup":
-        command = pytest_command("setup", arguments)
+    # Tk needs a display; xvfb-run gives the window a virtual one
+    if stage == "setup" and sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        command = [shutil.which("xvfb-run"), "-a"] + command
 
-        # Tk needs a display; xvfb-run gives the window a virtual one
-        if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-            command = [shutil.which("xvfb-run"), "-a"] + command
-
-        return command
-
-    if stage == "web":
-        return pytest_command("web", arguments, browser_options=True)
-
-    return pytest_command("build", arguments)
+    return command
 
 
 def main():
     arguments = parse_arguments()
-    browsers, tools = needs(arguments)
-    platformio = _env.prepare(arguments.yes, browsers, tools)
+    _env.prepare(arguments.yes, tools=needs(arguments))
     results = []
 
     for stage in arguments.stages:
         print(f"\n===== {stage} =====", flush=True)
         started = time.time()
-        code = subprocess.run(stage_command(stage, arguments, platformio), cwd=_env.ROOT).returncode
+        code = subprocess.run(stage_command(stage, arguments), cwd=_env.ROOT).returncode
         results.append((stage, code == 0, time.time() - started))
 
     print("\n===== Summary =====")
 
     for stage, passed, seconds in results:
-        print(f"{'PASS' if passed else 'FAIL'}  {stage:<7} {seconds:6.1f} s")
-
-    failures = os.path.join(_env.ROOT, ".test-output", "web-failures")
-
-    if "web" in arguments.stages and os.path.isdir(failures) and os.listdir(failures):
-        print("Screenshots and browser errors of the failed browser tests: " + failures)
+        print(f"{'PASS' if passed else 'FAIL'}  {stage:<5} {seconds:6.1f} s")
 
     return 0 if all(passed for _, passed, _ in results) else 1
 

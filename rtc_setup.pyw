@@ -32,7 +32,7 @@ CREATE_NEW_CONSOLE = 0x00000010  # Opens the spawned command in its own console 
 def read_environments():
     """
     Read the PlatformIO environment names, so the dropdown never drifts from the ini. The test environments
-    (native, and hwtest_* of tests/pio) are not builds of the clock and are left out
+    (hwtest_* of tests/pio) are not builds of the clock and are left out
     """
     try:
         with open(PROJECT_FILE, "r", encoding="utf8") as current_file:
@@ -40,7 +40,7 @@ def read_environments():
     except OSError:
         return []
 
-    return [name for name in names if name != "native" and not name.startswith("hwtest_")]
+    return [name for name in names if not name.startswith("hwtest_")]
 
 
 def spawn_terminal(title, steps):

@@ -125,11 +125,6 @@ def check_tools(tools):
             problems.append("PlatformIO not found: install the PlatformIO IDE extension in VS Code "
                             "(or put pio on PATH)")
 
-    if "compiler" in tools and not (shutil.which("g++") and shutil.which("gcc")):
-        problems.append("No C++ compiler (gcc/g++) on PATH, needed for the native tests: on Windows install "
-                        "MinGW-w64 (for example through MSYS2) and add its bin folder to PATH; on Linux "
-                        "install g++")
-
     if "tkinter" in tools and importlib.util.find_spec("tkinter") is None:
         problems.append("Python has no tkinter, needed for the rtc_setup tests: on Linux install python3-tk; on "
                         "Windows reinstall Python with \"tcl/tk and IDLE\" ticked")
