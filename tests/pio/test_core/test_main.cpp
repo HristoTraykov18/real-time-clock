@@ -1,60 +1,6 @@
-// Tests of the clock logic on the board (Unity on the chip, real libraries): daylight saving, time updates with a
-// timezone offset, the timer countdown, and reading and writing the settings file. They change the board's RTC time
-// and settings file while they run and put both back at the end.
-#include <Arduino.h>
-#include <unity.h>
-
-#include "Globals.h"
-#include "ConfigUtils.h"
+// Tests of CoreUtils on the board: daylight saving, time updates, the timer and the settings read at start
+#include "../board_test_helpers.h"
 #include "CoreUtils.h"
-#include "EspUtils.h"
-
-static bool rtc_ready = false;
-static bool fs_ready = false;
-
-// Put back at the end
-static uint32_t saved_rtc_time = 0;
-static unsigned long saved_at_ms = 0;
-static String saved_settings;
-static bool settings_existed = false;
-
-static const char* const TEST_SETTINGS =
-  "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n"
-  "<espSettings>\n"
-  "    <daylightSavingEnabled>true</daylightSavingEnabled>\n"
-  "    <timeSyncMode>wifi</timeSyncMode>\n"
-  "    <autoBrightnessControl>true</autoBrightnessControl>\n"
-  "    <manualBrightnessLevel>3</manualBrightnessLevel>\n"
-  "    <timezoneHoursOffset>0</timezoneHoursOffset>\n"
-  "    <workMode>rtc</workMode>\n"
-  "    <timerDuration>3600</timerDuration>\n"
-  "</espSettings>";
-
-static uint32_t at(uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute, uint8_t second = 0) {
-  return DateTime(year, month, day, hour, minute, second).unixtime();
-}
-
-static void writeSettings(const char* text) {
-  File f = LittleFS.open(SETTINGS_FILE, "w");
-  f.print(text);
-  f.close();
-}
-
-static String readSettings() {
-  File f = LittleFS.open(SETTINGS_FILE, "r");
-  String text = f ? f.readString() : String();
-  f.close();
-  return text;
-}
-
-// The RTC time read back right after setting it: the RTC keeps counting, so allow 2 seconds
-static void assertRtcTime(uint32_t expected, const char* what) {
-  const uint32_t now = rtc.now().unixtime();
-  TEST_ASSERT_TRUE_MESSAGE(now >= expected && now <= expected + 2, what);
-}
-
-static void requireRtc() { TEST_ASSERT_TRUE_MESSAGE(rtc_ready, "RTC (DS3231) not found on the I2C bus"); }
-static void requireFs() { TEST_ASSERT_TRUE_MESSAGE(fs_ready, "The file system could not be mounted"); }
 
 
 // ---- Daylight saving (EU rules as the firmware applies them) ----
@@ -146,11 +92,6 @@ void test_daylight_saving_change_on_the_rtc() {
   rtc.adjust(DateTime(at(2026, 7, 1, 12, 0, 5)));
   daylightSavingChange();
   assertRtcTime(at(2026, 7, 1, 12, 0, 5), "July with DST already active: unchanged");
-
-  daylight_saving_enabled = false;
-  daylightSavingChange();
-  assertRtcTime(at(2026, 7, 1, 11, 0, 5), "DST switched off in July: one hour back");
-  TEST_ASSERT_FALSE(daylight_saving_active);
 }
 
 
@@ -183,11 +124,11 @@ void test_timer_countdown() {
 }
 
 
-// ---- Settings file ----
+// ---- Settings read at start ----
 
 void test_settings_read_at_start() {
   requireFs();
-  writeSettings(
+  writeFile(SETTINGS_FILE,
     "<espSettings><daylightSavingEnabled>false</daylightSavingEnabled><timeSyncMode>wifi</timeSyncMode>"
     "<autoBrightnessControl>false</autoBrightnessControl><manualBrightnessLevel>1</manualBrightnessLevel>"
     "<timezoneHoursOffset>-3</timezoneHoursOffset><workMode>timer</workMode><timerDuration>359999</timerDuration>"
@@ -212,19 +153,13 @@ void test_settings_read_at_start() {
 
 void test_settings_invalid_or_missing_values_keep_defaults() {
   requireFs();
-  const char* const invalid_levels[] = {"9", "12", ""};
+  writeFile(SETTINGS_FILE, "<espSettings><autoBrightnessControl>false</autoBrightnessControl>"
+                           "<manualBrightnessLevel>9</manualBrightnessLevel></espSettings>");
+  display_brightness = 99;
+  getInitialClockSettings();
+  TEST_ASSERT_EQUAL_UINT8_MESSAGE(99, display_brightness, "an invalid manual level keeps the brightness");
 
-  for (const char* level : invalid_levels) {
-    char text[160];
-    snprintf(text, sizeof(text), "<espSettings><autoBrightnessControl>false</autoBrightnessControl>"
-                                 "<manualBrightnessLevel>%s</manualBrightnessLevel></espSettings>", level);
-    writeSettings(text);
-    display_brightness = 99;
-    getInitialClockSettings();
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(99, display_brightness, "an invalid manual level keeps the brightness");
-  }
-
-  writeSettings("<espSettings><timezoneHoursOffset>5</timezoneHoursOffset></espSettings>");
+  writeFile(SETTINGS_FILE, "<espSettings><timezoneHoursOffset>5</timezoneHoursOffset></espSettings>");
   daylight_saving_enabled = true;
   work_mode_is_timer = false;
   timer_duration = 42;
@@ -234,98 +169,12 @@ void test_settings_invalid_or_missing_values_keep_defaults() {
                            "values without a tag stay as they were");
 }
 
-void test_settings_file_edit_changes_one_value() {
-  requireFs();
-  writeSettings(TEST_SETTINGS);
-  editSettingsFile("7", SettingId::TimezoneOffset);
-  String expected = TEST_SETTINGS;
-  expected.replace("<timezoneHoursOffset>0<", "<timezoneHoursOffset>7<");
-  TEST_ASSERT_EQUAL_STRING(expected.c_str(), readSettings().c_str());
-
-  editSettingsFile("7", SettingId::TimezoneOffset); // Same value: the file stays the same
-  TEST_ASSERT_EQUAL_STRING(expected.c_str(), readSettings().c_str());
-}
-
-void test_settings_edit_functions() {
-  requireFs();
-  writeSettings(TEST_SETTINGS);
-  timezone_offset = 0;
-  work_mode_is_timer = false;
-  auto_brightness = true;
-
-  editTimezoneOffset("-5");
-  TEST_ASSERT_EQUAL_INT8(-5, timezone_offset);
-  TEST_ASSERT_TRUE(readSettings().indexOf("<timezoneHoursOffset>-5</timezoneHoursOffset>") >= 0);
-
-  editWorkMode("timer");
-  TEST_ASSERT_TRUE(work_mode_is_timer);
-  TEST_ASSERT_TRUE(readSettings().indexOf("<workMode>timer</workMode>") >= 0);
-  editWorkMode("rtc");
-  TEST_ASSERT_FALSE(work_mode_is_timer);
-
-  editAutoBrightness("false");
-  TEST_ASSERT_FALSE(auto_brightness);
-  TEST_ASSERT_TRUE(readSettings().indexOf("<autoBrightnessControl>false</autoBrightnessControl>") >= 0);
-
-  TEST_ASSERT_TRUE(editManualBrightness("2"));
-  TEST_ASSERT_EQUAL_UINT8(LIGHT_LEVELS[2][1], display_brightness);
-  TEST_ASSERT_TRUE(readSettings().indexOf("<manualBrightnessLevel>2</manualBrightnessLevel>") >= 0);
-  const String before = readSettings();
-  TEST_ASSERT_FALSE_MESSAGE(editManualBrightness("9"), "level 9 is rejected");
-  TEST_ASSERT_EQUAL_STRING_MESSAGE(before.c_str(), readSettings().c_str(), "a rejected level changes nothing");
-
-  timer_status = 0;
-  editTimerDuration("90");
-  TEST_ASSERT_TRUE(timer_status == 1 && timer_duration == 90);
-  TEST_ASSERT_TRUE(readSettings().indexOf("<timerDuration>90</timerDuration>") >= 0);
-}
-
-void test_daylight_saving_switch_from_the_settings() {
-  requireFs();
-  requireRtc();
-  writeSettings(TEST_SETTINGS);
-  daylight_saving_enabled = true;
-  daylight_saving_active = true;
-  rtc.adjust(DateTime(at(2026, 7, 1, 12, 0, 5)));
-
-  editDaylightSavingEnabled("false");
-  TEST_ASSERT_FALSE(daylight_saving_enabled);
-  TEST_ASSERT_TRUE(readSettings().indexOf("<daylightSavingEnabled>false</daylightSavingEnabled>") >= 0);
-  assertRtcTime(at(2026, 7, 1, 11, 0, 5), "switched off in July: one hour back");
-}
-
-void test_light_level_index() {
-  for (uint8_t level = 0; level < LIGHT_LEVELS_COUNT; level++) {
-    const char value[2] = {(char)('0' + level), '\0'};
-    TEST_ASSERT_EQUAL_INT8(level, lightLevelIndex(value));
-  }
-
-  const char too_high[2] = {(char)('0' + LIGHT_LEVELS_COUNT), '\0'};
-  const char* const invalid[] = {too_high, "", "12", "a", "-1", " 1"};
-
-  for (const char* value : invalid)
-    TEST_ASSERT_EQUAL_INT8_MESSAGE(-1, lightLevelIndex(value), value);
-}
-
 
 void setUp() {}
 void tearDown() {}
 
 void setup() {
-  delay(2000); // Time for the serial connection after the reset
-
-  rtc_ready = rtc.begin();
-  fs_ready = espFsBegin();
-
-  if (rtc_ready) {
-    saved_rtc_time = rtc.now().unixtime();
-    saved_at_ms = millis();
-  }
-
-  if (fs_ready) {
-    settings_existed = LittleFS.exists(SETTINGS_FILE);
-    saved_settings = readSettings();
-  }
+  saveBoardState();
 
   UNITY_BEGIN();
   RUN_TEST(test_last_sunday_date);
@@ -335,22 +184,8 @@ void setup() {
   RUN_TEST(test_timer_countdown);
   RUN_TEST(test_settings_read_at_start);
   RUN_TEST(test_settings_invalid_or_missing_values_keep_defaults);
-  RUN_TEST(test_settings_file_edit_changes_one_value);
-  RUN_TEST(test_settings_edit_functions);
-  RUN_TEST(test_daylight_saving_switch_from_the_settings);
-  RUN_TEST(test_light_level_index);
 
-  // Put the RTC time and the settings file back (also after a failed test)
-  if (rtc_ready)
-    rtc.adjust(DateTime(saved_rtc_time + (millis() - saved_at_ms) / 1000));
-
-  if (fs_ready) {
-    if (settings_existed)
-      writeSettings(saved_settings.c_str());
-    else
-      LittleFS.remove(SETTINGS_FILE);
-  }
-
+  restoreBoardState();
   UNITY_END();
 }
 

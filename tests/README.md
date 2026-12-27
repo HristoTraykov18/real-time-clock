@@ -42,15 +42,21 @@ python tests/run_pio_tests.py --platform esp8266  # only accept an ESP8266
 python tests/run_pio_tests.py --port COM5         # skip the search
 ```
 
-The runner checks the `.venv` like `run_tests.py`, finds the board by asking each serial port with esptool which chip answers (the boards' USB chips look the same), then runs `pio test -e hwtest_esp32` or `hwtest_esp8266` (`test_dir = tests/pio` in platformio.ini). PlatformIO builds the tests with the firmware sources except `main.cpp` (each test has its own `setup()`), uploads them and reads the Unity results from the serial port. The board keeps the test firmware afterwards.
+The runner checks the `.venv` like `run_tests.py`, finds the board by asking each serial port with esptool which chip answers (the boards' USB chips look the same), then runs `pio test -e hwtest_esp32` or `hwtest_esp8266` (`test_dir = tests/pio` in platformio.ini). Every `test_*` folder is its own test program: PlatformIO builds it with the firmware sources except `main.cpp` (each test has its own `setup()`) and with the Brightness and Temperature modules, uploads it and reads the Unity results from the serial port. The board keeps the last test firmware afterwards.
 
-Needs: the board on USB with its DS3231 RTC connected (the time tests fail with "RTC (DS3231) not found" otherwise), PlatformIO, and the board's USB-serial driver.
+Needs: the board on USB with its DS3231 RTC, TM1637 display, DS18B20 sensor and light sensor connected; the networks **Test1** (visible) and **Test2** (hidden), password `Test1234`, both with internet; PlatformIO and the board's USB-serial driver. A missing RTC or sensor fails the tests that need it.
 
-| Folder | What it checks |
-|---|---|
-| `test_logic` | Daylight saving: the last Sunday of March and October for several years, the period boundaries (March from 3:00 standard time on the last Sunday, October until 2:00), `daylightSavingChange()` on the RTC. Time updates: `applyTimeUpdate()` with timezone offsets (UTC+2, UTC-5) and daylight saving on and off, read back from the RTC. The timer countdown. The settings file: every value read at start (`getInitialClockSettings()`), invalid or missing values, `editSettingsFile()` changing exactly one value, the `edit*` functions, `lightLevelIndex()` |
+| Folder | Firmware file | What it checks |
+|---|---|---|
+| `test_core` | `CoreUtils.cpp` | The last Sunday of March and October for several years; the daylight saving period (March from 3:00 standard time, October until 2:00); `applyTimeUpdate()` with timezone offsets and daylight saving on and off; `daylightSavingChange()` on the RTC; the timer countdown; every setting read at start, an invalid or missing value. No Wi-Fi needed |
+| `test_config` | `ConfigUtils.cpp` | `editSettingsFile()` changing exactly one value, without a file or tag; every `edit*` function; the time sync mode without a GPS module; daylight saving switched off and on from the settings; `lightLevelIndex()` |
+| `test_display` | `DisplayUtils.cpp` | The connect blink (6 steps, before and after a time sync, automatic brightness paused and restored); Conn ending a running blink and changing nothing without one; the display update in timer and RTC mode. The display cannot be read back, so the tests check the brightness and state left behind |
+| `test_network` | `NetworkUtils.cpp` | `parseBssid()`; `creds.txt` in rtc_setup's layout, with a trailing line break and in the firmware's own layout; the soft access point; scans (Test1 found, hidden Test2 and Test0 not); a wrong password saves nothing; connecting saves the channel and BSSID; the fast-connect cache; reconnecting with and without a saved network; the hidden Test2; a full time sync (`updateTime()`: NTP, then the RTC) |
+| `test_server` | `ServerUtils.cpp` | `createReply()`, including the longest SSID. The request handlers are covered by the E2E HTTP checks |
+| `test_brightness` | `BrightnessModule.cpp` | Automatic brightness picks a light level; it changes nothing while off or while the connect blink runs, and sets the level at the first reading after either. The sensor value itself is not checked |
+| `test_temperature` | `TemperatureModule.cpp` | The DS18B20 answers with a reading from -79 to 99 °C; the display shows the time for 7 seconds, then the temperature for 4 |
 
-The tests set the RTC to their own dates and write their own settings file; at the end they put back the RTC time (plus the seconds the run took) and the original settings file. A board that resets in the middle of the run keeps the test values: set the time through the web UI and upload the file system again.
+`board_test_helpers.h` holds what the folders share: it saves the RTC time, the settings file and `creds.txt` before the tests and puts them back after them (the RTC plus the seconds the run took), and starts Wi-Fi the way the firmware does. A board that resets in the middle of a run keeps the test values: set the time through the web UI and upload the file system again.
 
 ## Diagrams
 
@@ -59,4 +65,5 @@ In `diagrams/`: `test_runner_overview.png` (PC runner and stages), `setup_test_w
 ## Not covered here
 
 - GPS (build check only) and audio.
-- The end-to-end tests (`tests/e2e`, including the page checks) and the per-file board test folders. Not written yet.
+- What the display shows and the HTTP handlers: the end-to-end tests (`tests/e2e`, including the page checks), not written yet.
+- A phone joining the clock's network during a connect attempt, and damaged page file transfers: not tested.
