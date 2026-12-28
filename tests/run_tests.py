@@ -19,6 +19,8 @@ def parse_arguments():
     parser = argparse.ArgumentParser(description="Runs the PC tests of the clock.")
     parser.add_argument("--only", help="Comma-separated stages to run: " + ", ".join(STAGES))
     parser.add_argument("--builds", action="store_true", help="Also run the build stage (long; GitHub Actions runs it)")
+    parser.add_argument("--dev", action="store_true",
+                        help="Build stage: also build the test environments (production builds only by default)")
     parser.add_argument("--yes", action="store_true", help="Install missing packages without asking")
     parser.add_argument("pytest_args", nargs="*", help="Extra pytest arguments, after --")
     arguments = parser.parse_args()
@@ -32,6 +34,9 @@ def parse_arguments():
     else:
         arguments.stages = [stage for stage in STAGES if stage != "build" or arguments.builds]
 
+    if arguments.dev and "build" not in arguments.stages:
+        parser.error("--dev needs the build stage (--builds, or build in --only)")
+
     return arguments
 
 
@@ -43,7 +48,7 @@ def needs(arguments):
         tools += ["tkinter", "display"]
 
     if "build" in arguments.stages:
-        tools.append("platformio")
+        tools += ["tkinter", "platformio"]
 
     return tools
 
@@ -51,6 +56,12 @@ def needs(arguments):
 def stage_command(stage, arguments):
     """ Builds the pytest command of a stage """
     command = [sys.executable, "-m", "pytest", os.path.join(_env.TESTS_DIR, stage)] + arguments.pytest_args
+
+    if stage == "build":
+        command.append("-v")  # One line per build as it finishes: a build takes minutes
+
+        if arguments.dev:
+            command.append("--dev")
 
     # Tk needs a display; xvfb-run gives the window a virtual one
     if stage == "setup" and sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):

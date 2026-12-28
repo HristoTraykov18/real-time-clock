@@ -8,11 +8,12 @@ All PC tests start from one script and run on Windows and Linux:
 
 ```
 python tests/run_tests.py                       # setup stage
-python tests/run_tests.py --builds              # also every platform/module build (long)
+python tests/run_tests.py --builds              # also every platform/module build, production (long)
+python tests/run_tests.py --builds --dev        # the builds also as test environments (twice as long)
 python tests/run_tests.py --only setup -- -k creds   # one stage; arguments after -- go to pytest
 ```
 
-Options: `--only setup,build`, `--builds`, `--yes` (install without asking; set automatically when the `CI` variable is set).
+Options: `--only setup,build`, `--builds`, `--dev` (with the build stage only), `--yes` (install without asking; set automatically when the `CI` variable is set).
 
 ### What the runner sets up
 
@@ -21,7 +22,7 @@ Every Python package goes into the repository's `.venv` (never system-wide), the
 | What | Where it comes from | Missing |
 |---|---|---|
 | `tests/requirements.txt` (includes the launcher's `requirements.txt`) | pip, into `.venv` | listed, installed after one confirmation; the runner then starts again from `.venv` |
-| Tkinter (setup stage) | part of Python (Windows installer option "tcl/tk and IDLE", Linux `python3-tk`) | reported |
+| Tkinter (setup and build stages) | part of Python (Windows installer option "tcl/tk and IDLE", Linux `python3-tk`) | reported |
 | Display (setup stage, Linux) | `DISPLAY`, or `xvfb-run` from the `xvfb` package | reported |
 | PlatformIO (build stage) | the PlatformIO IDE extension in VS Code (or `pio` on PATH) | reported |
 
@@ -30,7 +31,9 @@ Every Python package goes into the repository's `.venv` (never system-wide), the
 | Stage | Folder | What it checks |
 |---|---|---|
 | setup | `tests/setup` | `rtc_setup` on a copy of the repository: `creds.txt` of "Include Network Info", version label of every platform/module combination, `CURRENT_VERSION` in the copied `Globals.h` ("dev" kept in the repository), `version_log.txt` format and errors, test environments hidden from the window, the window layout, network input validation |
-| build | `tests/build` | Every platform and module combination (GPS included, audio left out) built through `rtc_setup`'s `CompileFolder` (runs only with `--builds` or `--only build`). Not written yet |
+| build | `tests/build` | Every platform and module combination (GPS included, audio left out: 16 builds) prepared by `rtc_setup`'s `CompileFolder` in a repository copy, then built by PlatformIO: firmware and file system (runs only with `--builds` or `--only build`). Production builds (debug messages off, as released); with `--dev` also the test environment builds (debug messages on, as uploaded during development: 32 builds). The end of the run shows a table (environment, build type, version label, firmware, flash and RAM use, file system, time), also saved to `.test-output/build_report.md` |
+
+The builds run in a temporary repository copy, deleted by pytest later. Every build compiles in full: PlatformIO clears its build folder whenever `rtc_build.ini` changes, which happens before every build. About 50 s per ESP32 build and 20 s per ESP8266 build: 10 minutes for the production builds, 20 with `--dev` (the first run also downloads the toolchains).
 
 ## Board tests (`tests/pio`)
 
@@ -44,7 +47,7 @@ python tests/run_pio_tests.py --port COM5         # skip the search
 
 The runner checks the `.venv` like `run_tests.py`, finds the board by asking each serial port with esptool which chip answers (the boards' USB chips look the same), then runs `pio test -e hwtest_esp32` or `hwtest_esp8266` (`test_dir = tests/pio` in platformio.ini). Every `test_*` folder is its own test program: PlatformIO builds it with the firmware sources except `main.cpp` (each test has its own `setup()`) and with the Brightness and Temperature modules, uploads it and reads the Unity results from the serial port. The board keeps the last test firmware afterwards.
 
-Needs: the board on USB with its DS3231 RTC, TM1637 display, DS18B20 sensor and light sensor connected; the networks **Test1** (visible) and **Test2** (hidden), password `Test1234`, both with internet; PlatformIO and the board's USB-serial driver. A missing RTC or sensor fails the tests that need it.
+Prerequisites: the board on USB with its DS3231 RTC, TM1637 display, DS18B20 sensor and light sensor connected; the networks **Test1** (visible) and **Test2** (hidden), password `Test1234`, both with internet; PlatformIO and the board's USB-serial driver. A missing RTC or sensor fails the tests that need it.
 
 | Folder | Firmware file | What it checks |
 |---|---|---|
@@ -60,7 +63,7 @@ Needs: the board on USB with its DS3231 RTC, TM1637 display, DS18B20 sensor and 
 
 ## Diagrams
 
-In `diagrams/`: `test_runner_overview.png` (PC runner and stages), `setup_test_workflow.png` (setup stage), `board_test_workflow.png` (board tests).
+In `diagrams/`: `test_runner_overview.png` (PC runner and stages), `setup_test_workflow.png` (setup stage), `build_test_workflow.png` (build stage), `board_test_workflow.png` (board tests).
 
 ## Not covered here
 
